@@ -422,7 +422,29 @@ def download_art(art_url: str) -> bytes | None:
 # ---------------------------------------------------------------------------
 # Main pipeline
 # ---------------------------------------------------------------------------
+def _prompt_fallback(url: str) -> bool:
+    """Ask the user whether to fall back to direct + limiter (D2).
+
+    Returns True to use direct + shared limiter, False to stay on the proxy.
+    Non-interactive (EOF) falls back to the safe direct path.
+    """
+    try:
+        answer = input(
+            f"meta-tronome proxy is unreachable at {url}. "
+            f"Fall back to direct metadata + shared limiter for this run? [Y/n] "
+        )
+    except EOFError:
+        return True  # non-interactive: safe fallback
+    return answer.strip().lower() not in ("n", "no")
+
+
 def polish_and_enrich() -> None:
+    # Resolve the backend once (auto mode may prompt via _prompt_fallback),
+    # then bind the proxied/direct URLs this run will use.
+    meta_tronome.setup(ask=_prompt_fallback)
+    global ITUNES_URL, LRCLIB_SEARCH_URL
+    ITUNES_URL = meta_tronome.proxy_url("https://itunes.apple.com/search")
+    LRCLIB_SEARCH_URL = meta_tronome.proxy_url("https://lrclib.net/api/search")
     print("--- Phase 4I: Polish + enrich (canonical) ---")
     config.require_music_root()
     config.ensure_dirs()

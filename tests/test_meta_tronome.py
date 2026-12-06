@@ -224,3 +224,84 @@ def test_config_default_is_empty():
     # config reads the env at import; in a clean test process it should be unset/empty.
     cfg = importlib.import_module("config")
     assert cfg.META_TRONOME_URL == "" or cfg.META_TRONOME_URL is None
+
+
+# --------------------------------------------------------------------------
+# Auto mode (stack marker) + D2 fallback
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def auto_mode(monkeypatch):
+    monkeypatch.setenv(meta_tronome.AUTO_ENV, "1")
+    meta_tronome._state["key"] = None
+    meta_tronome._state["backend"] = None
+    meta_tronome._probe_cache.clear()
+    meta_tronome._asked.clear()
+    yield
+    meta_tronome._state["key"] = None
+    meta_tronome._state["backend"] = None
+    meta_tronome._probe_cache.clear()
+    meta_tronome._asked.clear()
+
+
+def _down(monkeypatch):
+    monkeypatch.setattr(meta_tronome, "_probe", lambda url, timeout=3.0: False)
+
+
+def _up(monkeypatch):
+    monkeypatch.setattr(meta_tronome, "_probe", lambda url, timeout=3.0: True)
+
+
+def test_auto_proxy_when_up(auto_mode, monkeypatch):
+    _up(monkeypatch)
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        f"{meta_tronome.DEFAULT_STACK_URL}/proxy/itunes/search"
+
+
+def test_auto_direct_when_down_no_ask(auto_mode, monkeypatch):
+    _down(monkeypatch)
+    assert meta_tronome.enabled() is False
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "https://itunes.apple.com/search"
+
+
+def test_auto_down_no_ask_is_direct(auto_mode, monkeypatch):
+    _down(monkeypatch)
+    assert meta_tronome.setup() == "direct"
+
+
+def test_auto_ask_falls_back(auto_mode, monkeypatch):
+    _down(monkeypatch)
+    seen = {}
+    def ask(url):
+        seen["url"] = url
+        return True
+    assert meta_tronome.setup(ask=ask) == "direct"
+    assert seen["url"] == meta_tronome.DEFAULT_STACK_URL
+    assert meta_tronome.enabled() is False
+
+
+def test_auto_ask_declines_stays_proxy(auto_mode, monkeypatch):
+    _down(monkeypatch)
+    assert meta_tronome.setup(ask=lambda url: False) == "proxy"
+    assert meta_tronome.enabled() is True
+
+
+def test_auto_uses_explicit_url_as_base(auto_mode, monkeypatch):
+    monkeypatch.setenv("META_TRONOME_URL", "http://proxy:9999")
+    _up(monkeypatch)
+    assert meta_tronome.proxy_url("https://lrclib.net/api/search") == \
+        "http://proxy:9999/proxy/lrclib/api/search"
+
+
+def test_explicit_does_not_probe(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.setenv("META_TRONOME_URL", "http://p:1")
+    def boom(*a, **k):
+        raise AssertionError("explicit mode must not probe")
+    monkeypatch.setattr(meta_tronome, "_probe", boom)
+    meta_tronome._state["key"] = None
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "http://p:1/proxy/itunes/search"
