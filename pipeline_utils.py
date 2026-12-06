@@ -399,8 +399,7 @@ def rate_limited_urlopen(
     if meta_tronome.is_proxy_request(url):
         # Routed through meta-tronome: the proxy owns rate limiting, so
         # skip the local limiter and send directly.
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response
+        return urllib.request.urlopen(req, timeout=timeout)
     if host is None:
         from urllib.parse import urlparse
 
@@ -408,9 +407,9 @@ def rate_limited_urlopen(
 
     _rate_limiter.acquire(host)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            _rate_limiter.record_success(host)
-            return response
+        response = urllib.request.urlopen(req, timeout=timeout)
+        _rate_limiter.record_success(host)
+        return response
     except urllib.error.HTTPError as exc:
         retry_after: float | None = None
         if exc.headers:
