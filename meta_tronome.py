@@ -6,6 +6,11 @@ supports are redirected to ``<META_TRONOME_URL>/proxy/<service>/<path>``.
 When it is unset (the default) every function here returns its input
 unchanged, so the pipeline behaves exactly as before -- fully opt-in.
 
+Failover (B): ``META_TRONOME_URLS`` (comma-separated, primary first) adds an
+ordered endpoint list so the app uses the first reachable meta-tronome and
+fails over to a standby, falling back to direct only when all are unreachable.
+The default stays single-endpoint (A).
+
 The proxy is also the rate limiter for the services it fronts, so callers
 should stop applying their own limiter while the proxy is active. Wrap a
 local limiter in :class:`NoOpWhenProxied`, or bypass it in a shared HTTP
@@ -55,7 +60,7 @@ _TRUTHY = {"1", "true", "yes", "on"}
 # --- resolution state ------------------------------------------------------
 # Keyed on (auto, explicit_url) so changing env re-resolves; caches the
 # 'proxy' | 'direct' decision for the life of the process (unless re-keyed).
-_state: dict = {"key": None, "backend": None}
+_state: dict = {"key": None, "backend": None, "base": None}
 _probe_cache: dict = {}  # url -> (monotonic_ts, ok)
 _asked: set = set()     # urls we've already prompted about in this process
 
@@ -69,9 +74,35 @@ def _explicit_url() -> str:
     return (os.environ.get("META_TRONOME_URL") or "").rstrip("/")
 
 
+def _endpoints() -> list:
+    """Ordered proxy endpoints, primary first (B: active-passive failover).
+
+    Precedence: ``META_TRONOME_URLS`` (comma-separated, primary first) >
+    ``META_TRONOME_URL`` (single) > the auto-mode default. Failover engages
+    when more than one endpoint is configured or auto mode is on; a single
+    explicit endpoint keeps the original no-probe behavior.
+    """
+    raw = os.environ.get("META_TRONOME_URLS") or ""
+    eps = [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
+    if eps:
+        return eps
+    primary = _explicit_url()
+    if primary:
+        return [primary]
+    if auto_mode():
+        return [DEFAULT_STACK_URL]
+    return []
+
+
+def _should_probe() -> bool:
+    """Probe the backend: auto mode, or a multi-endpoint set that needs failover."""
+    return auto_mode() or len(_endpoints()) > 1
+
+
 def _proxy_base() -> str:
-    """The proxy base to use when routed through the proxy."""
-    return _explicit_url() or DEFAULT_STACK_URL
+    """The proxy base to use when routed through the proxy (the chosen endpoint)."""
+    backend, base = _current()
+    return base if backend == "proxy" else ""
 
 
 def _probe(url: str, timeout: float = _HEALTH_TIMEOUT) -> bool:
@@ -93,44 +124,59 @@ def _probe(url: str, timeout: float = _HEALTH_TIMEOUT) -> bool:
     return ok
 
 
-def _resolve(ask=None) -> str:
-    """Resolve the backend: 'proxy' or 'direct'."""
-    if not auto_mode():
-        # Explicit configuration (or nothing) -- no probing, as before.
-        return "proxy" if _explicit_url() else "direct"
-    # Auto mode (stack marker): assume desired, verify, then fall back on failure.
-    url = _proxy_base()
-    if _probe(url):
-        return "proxy"
+def _resolve(ask=None) -> "tuple":
+    """Resolve the backend and the base to use.
+
+    Returns ``(backend, base)``: ``backend`` is 'proxy' or 'direct', and
+    ``base`` is the reachable endpoint when proxied ('' when direct).
+    Endpoints are probed in order and the first reachable is used (failover);
+    when every endpoint is unreachable the backend falls back to direct,
+    consulting ``ask`` for the D2 decision when one is supplied.
+    """
+    eps = _endpoints()
+    if not eps:
+        return "direct", ""
+    if not _should_probe():
+        # Single explicit endpoint, non-auto: no probing (unchanged).
+        return "proxy", eps[0]
+    for ep in eps:
+        if _probe(ep):
+            return "proxy", ep
     logger.warning(
-        "meta-tronome unreachable at %s in auto mode (META_TRONOME_AUTO); "
+        "meta-tronome unreachable at %s (tried %d endpoint(s)); "
         "falling back to direct + local limiter",
-        url,
+        ", ".join(eps), len(eps),
     )
     if ask is not None:
-        return "direct" if ask(url) else "proxy"
+        # ``ask`` receives the primary endpoint for the D2 prompt.
+        return ("direct", "") if ask(eps[0]) else ("proxy", eps[0])
     # Non-interactive / no ask: safe direct fallback (already logged).
-    return "direct"
+    return "direct", ""
+
+
+def _current() -> "tuple":
+    """Cache ``(backend, base)`` keyed on the resolved endpoint set."""
+    key = (auto_mode(), tuple(_endpoints()))
+    if _state["key"] != key:
+        _state["key"] = key
+        _state["backend"], _state["base"] = _resolve(None)
+    return _state["backend"], _state["base"]
 
 
 def _current_backend() -> str:
-    key = (auto_mode(), _explicit_url())
-    if _state["key"] != key:
-        _state["key"] = key
-        _state["backend"] = _resolve(None)
-    return _state["backend"]
+    return _current()[0]
 
 
 def setup(ask=None) -> str:
     """Resolve the backend now (call once at run start) and cache it.
 
-    ``ask(url) -> bool`` is consulted at most once per process when auto mode
-    finds the proxy unreachable; return True to fall back to direct + local
-    limiter, False to stay on the proxy. Returns the resolved backend.
+    ``ask(url) -> bool`` is consulted when the endpoints are unreachable;
+    return True to fall back to direct + local limiter, False to stay on the
+    proxy. Returns the resolved backend ('proxy'/'direct').
     """
-    key = (auto_mode(), _explicit_url())
+    key = (auto_mode(), tuple(_endpoints()))
     _state["key"] = key
-    _state["backend"] = _resolve(ask)
+    _state["backend"], _state["base"] = _resolve(ask)
     return _state["backend"]
 
 

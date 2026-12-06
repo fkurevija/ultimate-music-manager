@@ -305,3 +305,66 @@ def test_explicit_does_not_probe(monkeypatch):
     assert meta_tronome.enabled() is True
     assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
         "http://p:1/proxy/itunes/search"
+
+
+# --------------------------------------------------------------------------
+# (B) active-passive failover over ordered endpoints (META_TRONOME_URLS)
+# --------------------------------------------------------------------------
+
+def _probe_up_only(up_urls):
+    def _p(url, timeout=3.0):
+        return url in up_urls
+    return _p
+
+
+def test_failover_prefers_primary_when_up(auto_mode, monkeypatch):
+    monkeypatch.setenv("META_TRONOME_URLS", "http://p:1,http://s:1")
+    monkeypatch.setattr(meta_tronome, "_probe", _probe_up_only({"http://p:1"}))
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "http://p:1/proxy/itunes/search"
+
+
+def test_failover_uses_standby_when_primary_down(auto_mode, monkeypatch):
+    monkeypatch.setenv("META_TRONOME_URLS", "http://p:1,http://s:1")
+    monkeypatch.setattr(meta_tronome, "_probe", _probe_up_only({"http://s:1"}))
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "http://s:1/proxy/itunes/search"
+
+
+def test_multi_endpoint_both_down_auto_falls_direct(auto_mode, monkeypatch):
+    monkeypatch.setenv("META_TRONOME_URLS", "http://p:1,http://s:1")
+    _down(monkeypatch)
+    assert meta_tronome.enabled() is False
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "https://itunes.apple.com/search"
+
+
+def test_multi_endpoint_requires_probing(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.setenv("META_TRONOME_URLS", "http://p:1,http://s:1")
+    called = []
+    def _p(url, timeout=3.0):
+        called.append(url)
+        return url == "http://s:1"
+    monkeypatch.setattr(meta_tronome, "_probe", _p)
+    meta_tronome._state["key"] = None
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "http://s:1/proxy/itunes/search"
+    assert called == ["http://p:1", "http://s:1"]
+
+
+def test_single_explicit_still_no_probe(monkeypatch):
+    # (A) default: one explicit endpoint must not probe and must not failover.
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.delenv("META_TRONOME_URLS", raising=False)
+    monkeypatch.setenv("META_TRONOME_URL", "http://p:1")
+    def boom(*a, **k):
+        raise AssertionError("single explicit endpoint must not probe")
+    monkeypatch.setattr(meta_tronome, "_probe", boom)
+    meta_tronome._state["key"] = None
+    assert meta_tronome.enabled() is True
+    assert meta_tronome.proxy_url("https://itunes.apple.com/search") == \
+        "http://p:1/proxy/itunes/search"

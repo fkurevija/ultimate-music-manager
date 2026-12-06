@@ -329,6 +329,11 @@ ITUNES_USER_AGENT: str = os.environ.get(
 # direct calls with the local limiter (the default, unchanged behaviour).
 META_TRONOME_URL: str = os.environ.get("META_TRONOME_URL", "")
 
+# (B) optional active-passive failover: comma-separated, primary first.
+# When more than one endpoint is set the app probes in order and uses the
+# first reachable, falling back to direct only if all are unreachable.
+META_TRONOME_URLS: str = os.environ.get("META_TRONOME_URLS", "")
+
 # ---------------------------------------------------------------------------
 # Soundcloud (API client ID — optional, for track/album lookup)
 # ---------------------------------------------------------------------------
