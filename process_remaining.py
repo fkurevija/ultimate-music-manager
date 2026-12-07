@@ -100,6 +100,57 @@ def get_artist_mbid(name):
         pass
     return None
 
+def find_release_mbid(artist, album):
+    """Search MusicBrainz for a release by artist + album name.
+
+    Tries progressively broader queries: exact artist+album, sanitized
+    (parenthetical years/special chars stripped), then artist-only, then
+    album-only, to handle special characters and loose title matching.
+    """
+    import re as _re
+
+    url = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/release/")
+
+    def _search(query):
+        params = urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': 1})
+        req = urllib.request.Request(f"{url}?{params}", headers=UA)
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+                data = json.loads(r.read().decode())
+            releases = data.get('releases', [])
+            if releases:
+                return releases[0]['id']
+        except Exception:
+            pass
+        return None
+
+    # 1. Exact artist + album
+    mbid = _search(f'artist:"{artist}" AND release:"{album}"')
+    if mbid:
+        return mbid
+
+    # 2. Sanitized: strip parentheticals (years, editions) and special chars
+    sanitized = _re.sub(r'\s*\([^)]*\)\s*', ' ', album).strip()
+    sanitized = _re.sub(r'[:/\\?]', '', sanitized).strip()
+    if sanitized and sanitized != album:
+        mbid = _search(f'artist:"{artist}" AND release:"{sanitized}"')
+        if mbid:
+            return mbid
+
+    # 3. Artist only (broader fallback)
+    if artist:
+        results = _search(f'artist:"{artist}"')
+        if results:
+            return results
+
+    # 4. Album only (broader fallback)
+    if album:
+        results = _search(f'release:"{album}"')
+        if results:
+            return results
+
+    return None
+
 def main():
     # Load all remaining albums
     errors = json.load(open('/tmp/musicbrainz_still_errors_v3.json'))
@@ -131,6 +182,14 @@ def main():
         print(f"\n[{i:3d}/{len(all_remaining)}] {artist} - {album}", end=' ... ', flush=True)
 
         # Look up release-group type on MusicBrainz
+        mbid = entry.get('mbid') or entry.get('mbid_release') or ''
+        if not mbid:
+            print(f"  (no MBID, searching...)", end=' ', flush=True)
+            mbid = find_release_mbid(artist, album)
+            if not mbid:
+                print(f"NO MATCH")
+                still_errors.append({**entry, 'error': 'no release found by name'})
+                continue
         data, err = mb_get(f"{MB_BASE}{mbid}?inc=release-groups&fmt=json")
         if err:
             print(f"MB ERR: {err[:50]}")
