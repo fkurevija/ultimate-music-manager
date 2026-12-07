@@ -27,9 +27,10 @@ METADATA_PROFILE_ID = 1
 ROOT_FOLDER_PATH = "/media/Music"
 
 def mb_get(url, retries=5):
+    headers = {**UA, **(meta_tronome.proxy_auth_header() if meta_tronome.is_proxy_request(url) else {})}
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
                 return json.loads(r.read().decode()), None
         except Exception as e:
@@ -204,47 +205,55 @@ def main():
     still_errors = []
     no_artist_mbid = []
     review_to_keep = []
+    retry_401 = []
 
-    for i, entry in enumerate(all_remaining, 1):
+    def classify_one(entry):
+        """Search + look up + classify one entry. Returns (kind, payload)."""
         artist = entry['artist']
         album = entry['album']
-        mbid = entry.get('mbid')
-
-        print(f"\n[{i:3d}/{len(all_remaining)}] {artist} - {album}", end=' ... ', flush=True)
-
-        # Look up release-group type on MusicBrainz
         mbid = entry.get('mbid') or entry.get('mbid_release') or ''
         confidence = 'high'
         if not mbid:
             print(f"  (no MBID, searching...)", end=' ', flush=True)
             mbid, confidence = find_release_mbid(artist, album)
             if not mbid:
-                print(f"NO MATCH")
-                still_errors.append({**entry, 'error': 'no release found by name'})
-                continue
+                return 'still_error', {**entry, 'error': 'no release found by name'}
         data, err = mb_get(f"{MB_BASE}{mbid}?inc=release-groups&fmt=json")
         if err:
-            print(f"MB ERR: {err[:50]}")
-            still_errors.append(entry)
-            continue
-
-        rg = data.get('release-group', {})
-        primary = rg.get('primary-type')
-
+            if '401' in str(err):
+                return 'retry401', entry
+            return 'still_error', entry
+        primary = data.get('release-group', {}).get('primary-type')
         if confidence == 'low':
-            # Low-confidence match - keep for manual review, don't delete or add
-            review_to_keep.append({**entry, 'rg_primary': primary, 'mbid': mbid, 'match_confidence': confidence})
-            print(f"{primary} (REVIEW - low confidence, kept)")
-        elif primary not in ('Album', 'EP', 'Single'):
-            # Non-studio - delete from disk
-            non_studio_to_delete.append({**entry, 'rg_primary': primary, 'mbid': mbid})
-            print(f"{primary} (DELETE)")
-        else:
-            # Studio/Single - keep, add to Lidarr
-            studio_to_add.append({**entry, 'rg_primary': primary, 'mbid': mbid})
-            print(f"{primary} (ADD)")
+            return 'review', {**entry, 'rg_primary': primary, 'mbid': mbid, 'match_confidence': confidence}
+        if primary not in ('Album', 'EP', 'Single'):
+            return 'delete', {**entry, 'rg_primary': primary, 'mbid': mbid}
+        return 'studio', {**entry, 'rg_primary': primary, 'mbid': mbid}
 
-        time.sleep(6)
+    def run_pass(entries, label, requeue_401=True):
+        for i, entry in enumerate(entries, 1):
+            print(f"\n[{label}] {entry['artist']} - {entry['album']}", end=' ... ', flush=True)
+            kind, data = classify_one(entry)
+            if kind == 'studio':
+                studio_to_add.append(data); print(f"{data['rg_primary']} (ADD)")
+            elif kind == 'delete':
+                non_studio_to_delete.append(data); print(f"{data['rg_primary']} (DELETE)")
+            elif kind == 'review':
+                review_to_keep.append(data); print(f"{data['rg_primary']} (REVIEW - low confidence, kept)")
+            elif kind == 'retry401':
+                if requeue_401:
+                    retry_401.append(data); print("MB 401 - queued for retry")
+                else:
+                    still_errors.append(data); print("MB 401 - still failing, recorded as error")
+            else:
+                still_errors.append(data); print("ERROR")
+            time.sleep(6)
+
+    run_pass(all_remaining, f"1/{len(all_remaining)}")
+
+    if retry_401:
+        print(f"\n=== Retry pass: {len(retry_401)} items that hit 401 ===")
+        run_pass(retry_401, f"retry/{len(retry_401)}", requeue_401=False)
 
     print(f"\n=== Classification Results ===")
     print(f"Studio/EPs to add: {len(studio_to_add)}")
