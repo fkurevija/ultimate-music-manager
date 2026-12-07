@@ -153,6 +153,7 @@ def find_release_mbid(artist, album):
 
 def _best_match(releases, target_album, target_artist):
     """Return the release whose title/artist best matches the target."""
+    import re as _re
     import difflib
 
     def norm(s):
