@@ -32,7 +32,9 @@ artists = [
 def mb_search_artist(name):
     url = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/artist/")
     params = urllib.parse.urlencode({'query': f'artist:"{name}"', 'fmt': 'json', 'limit': 1})
-    req = urllib.request.Request(f"{url}?{params}", headers=UA)
+    full_url = f"{url}?{params}"
+    headers = {**UA, **(meta_tronome.proxy_auth_header() if meta_tronome.is_proxy_request(full_url) else {})}
+    req = urllib.request.Request(full_url, headers=headers)
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=30, context=ctx) as r:

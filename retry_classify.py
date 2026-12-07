@@ -18,7 +18,8 @@ MB_BASE = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/release/")
 def mb_get(url, retries=5):
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            headers = {**UA, **(meta_tronome.proxy_auth_header() if meta_tronome.is_proxy_request(url) else {})}
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
                 return json.loads(r.read().decode()), None
         except Exception as e:
