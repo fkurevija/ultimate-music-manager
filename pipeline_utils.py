@@ -87,11 +87,22 @@ def _cache_path(key: str, suffix: str) -> Path:
     return cache_dir / (digest + suffix)
 
 
+def _add_proxy_auth(req) -> None:
+    """Attach the meta-tronome API key to ``req`` when it targets the proxy."""
+    url = getattr(req, "full_url", "") or ""
+    if not meta_tronome.is_proxy_request(url):
+        return
+    headers = meta_tronome.proxy_auth_header()
+    if headers:
+        req.add_header("X-API-Key", headers["X-API-Key"])
+
+
 def urlopen_json_cached(req, timeout=None):
     key = getattr(req, "full_url", str(req))
     cache = _cache_path(key, ".json")
     if cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
+    _add_proxy_auth(req)
     with urllib.request.urlopen(req, timeout=timeout) as response:
         raw = response.read().decode("utf-8", errors="replace")
     atomic_write_text(cache, raw)
@@ -103,6 +114,7 @@ def urlopen_bytes_cached(req, timeout=None) -> bytes:
     cache = _cache_path(key, ".bin")
     if cache.exists():
         return cache.read_bytes()
+    _add_proxy_auth(req)
     with urllib.request.urlopen(req, timeout=timeout) as response:
         raw = response.read()
     atomic_write_bytes(cache, raw)
@@ -399,6 +411,7 @@ def rate_limited_urlopen(
     if meta_tronome.is_proxy_request(url):
         # Routed through meta-tronome: the proxy owns rate limiting, so
         # skip the local limiter and send directly.
+        _add_proxy_auth(req)
         return urllib.request.urlopen(req, timeout=timeout)
     if host is None:
         from urllib.parse import urlparse
