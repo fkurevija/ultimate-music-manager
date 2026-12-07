@@ -104,51 +104,79 @@ def find_release_mbid(artist, album):
     """Search MusicBrainz for a release by artist + album name.
 
     Tries progressively broader queries: exact artist+album, sanitized
-    (parenthetical years/special chars stripped), then artist-only, then
-    album-only, to handle special characters and loose title matching.
+    (parentheticals/special chars stripped), then artist-only and album-only
+    (filtered by title similarity). Falls back to the best fuzzy match.
     """
     import re as _re
 
     url = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/release/")
 
-    def _search(query):
-        params = urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': 1})
+    def _search(query, limit=5):
+        params = urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': limit})
         req = urllib.request.Request(f"{url}?{params}", headers=UA)
         try:
             with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
                 data = json.loads(r.read().decode())
-            releases = data.get('releases', [])
-            if releases:
-                return releases[0]['id']
+            return data.get('releases', [])
         except Exception:
-            pass
-        return None
+            return []
 
     # 1. Exact artist + album
-    mbid = _search(f'artist:"{artist}" AND release:"{album}"')
-    if mbid:
-        return mbid
+    results = _search(f'artist:"{artist}" AND release:"{album}"')
+    if results:
+        return results[0]['id']
 
     # 2. Sanitized: strip parentheticals (years, editions) and special chars
     sanitized = _re.sub(r'\s*\([^)]*\)\s*', ' ', album).strip()
     sanitized = _re.sub(r'[:/\\?]', '', sanitized).strip()
     if sanitized and sanitized != album:
-        mbid = _search(f'artist:"{artist}" AND release:"{sanitized}"')
-        if mbid:
-            return mbid
+        results = _search(f'artist:"{artist}" AND release:"{sanitized}"')
+        if results:
+            return results[0]['id']
 
-    # 3. Artist only (broader fallback)
+    # 3. Artist-only, filter by album title similarity
     if artist:
-        results = _search(f'artist:"{artist}"')
-        if results:
-            return results
+        releases = _search(f'artist:"{artist}"', limit=25)
+        best = _best_match(releases, album, artist)
+        if best:
+            return best['id']
 
-    # 4. Album only (broader fallback)
+    # 4. Album-only, filter by artist/title similarity
     if album:
-        results = _search(f'release:"{album}"')
-        if results:
-            return results
+        releases = _search(f'release:"{album}"', limit=25)
+        best = _best_match(releases, album, artist)
+        if best:
+            return best['id']
 
+    return None
+
+
+def _best_match(releases, target_album, target_artist):
+    """Return the release whose title/artist best matches the target."""
+    import difflib
+
+    def norm(s):
+        s = s.lower()
+        s = _re.sub(r'\s*\([^)]*\)\s*', ' ', s)
+        s = _re.sub(r'[^a-z0-9 ]', '', s)
+        return ' '.join(s.split())
+
+    target_a = norm(target_album)
+    target_ar = norm(target_artist)
+    best, best_score = None, 0.0
+    for rel in releases:
+        rtitle = norm(rel.get('title', ''))
+        rartist = norm((rel.get('artist-credit') or [{}])[0].get('name', ''))
+        # Title similarity is the primary signal
+        score = difflib.SequenceMatcher(None, target_a, rtitle).ratio()
+        # Artist credit adds a small bonus
+        if target_ar and rartist:
+            score += 0.1 * difflib.SequenceMatcher(None, target_ar, rartist).ratio()
+        if score > best_score:
+            best, best_score = rel, score
+    # Require a minimum similarity to avoid weak matches
+    if best and best_score >= 0.6:
+        return best
     return None
 
 def main():
@@ -199,12 +227,12 @@ def main():
         rg = data.get('release-group', {})
         primary = rg.get('primary-type')
 
-        if primary not in ('Album', 'EP'):
+        if primary not in ('Album', 'EP', 'Single'):
             # Non-studio - delete from disk
             non_studio_to_delete.append({**entry, 'rg_primary': primary})
             print(f"{primary} (DELETE)")
         else:
-            # Studio - add to Lidarr
+            # Studio/Single - keep, add to Lidarr
             studio_to_add.append({**entry, 'rg_primary': primary})
             print(f"{primary} (ADD)")
 
