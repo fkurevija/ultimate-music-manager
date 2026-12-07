@@ -113,7 +113,8 @@ def find_release_mbid(artist, album):
 
     def _search(query, limit=5):
         params = urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': limit})
-        req = urllib.request.Request(f"{url}?{params}", headers=UA)
+        headers = {**UA, **(meta_tronome.proxy_auth_header() if meta_tronome.is_proxy_request(url) else {})}
+        req = urllib.request.Request(f"{url}?{params}", headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
                 data = json.loads(r.read().decode())
