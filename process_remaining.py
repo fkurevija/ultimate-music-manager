@@ -121,34 +121,34 @@ def find_release_mbid(artist, album):
         except Exception:
             return []
 
-    # 1. Exact artist + album
+    # 1. Exact artist + album (high confidence)
     results = _search(f'artist:"{artist}" AND release:"{album}"')
     if results:
-        return results[0]['id']
+        return results[0]['id'], 'high'
 
-    # 2. Sanitized: strip parentheticals (years, editions) and special chars
+    # 2. Sanitized: strip parentheticals (years, editions) and special chars (high confidence)
     sanitized = _re.sub(r'\s*\([^)]*\)\s*', ' ', album).strip()
     sanitized = _re.sub(r'[:/\\?]', '', sanitized).strip()
     if sanitized and sanitized != album:
         results = _search(f'artist:"{artist}" AND release:"{sanitized}"')
         if results:
-            return results[0]['id']
+            return results[0]['id'], 'high'
 
-    # 3. Artist-only, filter by album title similarity
+    # 3. Artist-only, filter by album title similarity (low confidence)
     if artist:
         releases = _search(f'artist:"{artist}"', limit=25)
         best = _best_match(releases, album, artist)
         if best:
-            return best['id']
+            return best['id'], 'low'
 
-    # 4. Album-only, filter by artist/title similarity
+    # 4. Album-only, filter by artist/title similarity (low confidence)
     if album:
         releases = _search(f'release:"{album}"', limit=25)
         best = _best_match(releases, album, artist)
         if best:
-            return best['id']
+            return best['id'], 'low'
 
-    return None
+    return None, None
 
 
 def _best_match(releases, target_album, target_artist):
@@ -202,6 +202,7 @@ def main():
     non_studio_to_delete = []
     still_errors = []
     no_artist_mbid = []
+    review_to_keep = []
 
     for i, entry in enumerate(all_remaining, 1):
         artist = entry['artist']
@@ -212,9 +213,10 @@ def main():
 
         # Look up release-group type on MusicBrainz
         mbid = entry.get('mbid') or entry.get('mbid_release') or ''
+        confidence = 'high'
         if not mbid:
             print(f"  (no MBID, searching...)", end=' ', flush=True)
-            mbid = find_release_mbid(artist, album)
+            mbid, confidence = find_release_mbid(artist, album)
             if not mbid:
                 print(f"NO MATCH")
                 still_errors.append({**entry, 'error': 'no release found by name'})
@@ -228,7 +230,11 @@ def main():
         rg = data.get('release-group', {})
         primary = rg.get('primary-type')
 
-        if primary not in ('Album', 'EP', 'Single'):
+        if confidence == 'low':
+            # Low-confidence match - keep for manual review, don't delete or add
+            review_to_keep.append({**entry, 'rg_primary': primary, 'match_confidence': confidence})
+            print(f"{primary} (REVIEW - low confidence, kept)")
+        elif primary not in ('Album', 'EP', 'Single'):
             # Non-studio - delete from disk
             non_studio_to_delete.append({**entry, 'rg_primary': primary})
             print(f"{primary} (DELETE)")
@@ -242,6 +248,7 @@ def main():
     print(f"\n=== Classification Results ===")
     print(f"Studio/EPs to add: {len(studio_to_add)}")
     print(f"Non-studio to delete: {len(non_studio_to_delete)}")
+    print(f"Review to keep (low confidence): {len(review_to_keep)}")
     print(f"Still errors: {len(still_errors)}")
 
     # Delete non-studio from disk
@@ -348,6 +355,7 @@ def main():
     json.dump(added, open('/tmp/lidarr_added_final.json', 'w'), indent=2, ensure_ascii=False)
     json.dump(lidarr_errors, open('/tmp/lidarr_errors_final.json', 'w'), indent=2, ensure_ascii=False)
     json.dump(no_artist_mbid, open('/tmp/no_artist_mbid_final.json', 'w'), indent=2, ensure_ascii=False)
+    json.dump(review_to_keep, open('/tmp/review_to_keep.json', 'w'), indent=2, ensure_ascii=False)
 
     print(f"\n=== Final Results ===")
     print(f"Non-studio deleted from disk: {len(deleted)}")
@@ -358,6 +366,7 @@ def main():
     print(f"Lidarr errors: {len(lidarr_errors)}")
     print(f"No artist MBID: {len(no_artist_mbid)}")
     print(f"Still MusicBrainz errors: {len(still_errors)}")
+    print(f"Review to keep (low confidence): {len(review_to_keep)}")
 
 if __name__ == '__main__':
     main()
