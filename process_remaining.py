@@ -232,15 +232,15 @@ def main():
 
         if confidence == 'low':
             # Low-confidence match - keep for manual review, don't delete or add
-            review_to_keep.append({**entry, 'rg_primary': primary, 'match_confidence': confidence})
+            review_to_keep.append({**entry, 'rg_primary': primary, 'mbid': mbid, 'match_confidence': confidence})
             print(f"{primary} (REVIEW - low confidence, kept)")
         elif primary not in ('Album', 'EP', 'Single'):
             # Non-studio - delete from disk
-            non_studio_to_delete.append({**entry, 'rg_primary': primary})
+            non_studio_to_delete.append({**entry, 'rg_primary': primary, 'mbid': mbid})
             print(f"{primary} (DELETE)")
         else:
             # Studio/Single - keep, add to Lidarr
-            studio_to_add.append({**entry, 'rg_primary': primary})
+            studio_to_add.append({**entry, 'rg_primary': primary, 'mbid': mbid})
             print(f"{primary} (ADD)")
 
         time.sleep(6)
