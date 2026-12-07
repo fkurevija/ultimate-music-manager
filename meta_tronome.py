@@ -246,3 +246,14 @@ class NoOpWhenProxied:
     def record_backoff(self, host, seconds):
         if not self._active():
             self._inner.record_backoff(host, seconds)
+
+
+def proxy_auth_header() -> dict:
+    """Return the ``X-API-Key`` header for a meta-tronome proxied request.
+
+    Callers that resolved a proxied URL should include these headers so the
+    server can authenticate them. When no key is configured the result is
+    empty, so direct and unconfigured setups are unaffected.
+    """
+    key = os.environ.get("META_TRONOME_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
