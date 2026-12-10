@@ -219,28 +219,28 @@ def mb_find(artist, title, tnum):
 def resolve_one(artist, title, tnum):
     """Return (action, album, mbid, hit, numok, exact, source, note).
 
-    RE-FILE only when the track is confirmed by a track-number match OR an
-    exact (non-substring) title match. Substring-only matches (e.g. 'Still'
-    vs 'Are We Still Friends?') and any ambiguous folder (live/compilation/
-    edit/box/promo) are HOLD for a human.
+    Discogs is the primary lookup; MusicBrainz is the fallback, consulted only
+    when Discogs yields no confirmed match (faster, and keeps MB rate-limit
+    budget for the cases Discogs can't resolve). RE-FILE only when the chosen
+    service confirms via a track-number match OR an exact (non-substring) title
+    match. Substring-only matches (e.g. 'Still' vs 'Are We Still Friends?') and
+    any ambiguous folder (live/compilation/edit/box/promo) are HOLD.
     """
-    dres, dok = discogs_find(artist, title, tnum)
-    mres, mok = mb_find(artist, title, tnum)
-    # Strongest: an exact track-number match from either service.
-    if dres and dres[3]:
-        return "RE-FILE", dres[0], dres[1], dres[2], dres[3], dres[4], dres[5], ""
-    if mres and mres[3]:
-        return "RE-FILE", mres[0], mres[1], mres[2], mres[3], mres[4], mres[5], ""
-    # Exact title match (no number match) is still a confirmed re-file.
-    if dres and dres[4]:
-        return "RE-FILE", dres[0], dres[1], dres[2], dres[3], dres[4], dres[5], "exact title match"
-    if mres and mres[4]:
-        return "RE-FILE", mres[0], mres[1], mres[2], mres[3], mres[4], mres[5], "exact title match"
-    # Substring-only match: NOT confirmed -> HOLD (false-positive guard).
+    # 1) Discogs first.
+    dres, _ = discogs_find(artist, title, tnum)
+    if dres and (dres[3] or dres[4]):
+        return ("RE-FILE", dres[0], dres[1], dres[2], dres[3], dres[4], dres[5],
+                "exact title match" if dres[4] else "")
+    # 2) Discogs didn't confirm -> fall back to MB.
+    mres, _ = mb_find(artist, title, tnum)
+    if mres and (mres[3] or mres[4]):
+        return ("RE-FILE", mres[0], mres[1], mres[2], mres[3], mres[4], mres[5],
+                "exact title match" if mres[4] else "")
+    # 3) Neither confirmed -> HOLD, with the reason.
     if dres:
-        return "HOLD", None, None, None, False, False, None, f"substring-only ({dres[2]!r})"
+        return "HOLD", None, None, None, False, False, None, f"discogs substring-only ({dres[2]!r})"
     if mres:
-        return "HOLD", None, None, None, False, False, None, f"substring-only ({mres[2]!r})"
+        return "HOLD", None, None, None, False, False, None, f"mb substring-only ({mres[2]!r})"
     return "HOLD", None, None, None, False, False, None, "no clean tracklist match"
 
 
