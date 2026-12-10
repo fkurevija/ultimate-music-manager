@@ -145,6 +145,53 @@ class BuildReportTests(unittest.TestCase):
         self.assertIn("duplicate_track_numbers", types)
 
 
+class ReadTagsFormatTests(unittest.TestCase):
+    """read_tags must read each container with its real keys.
+
+    Regression: the old implementation used \\xa9artist/\\xa9album/\\xa9title for
+    MP4 (the real atoms are \\xa9art/\\xa9alb/\\xa9nam) and str()'d list/frame
+    values, so tagged MP4/FLAC files read back empty or with "['text']" noise.
+    """
+    class _Frame:
+        def __init__(self, text): self.text = text
+
+    def _fake_file(self, cls_name, tags):
+        cls = type(cls_name, (), {})
+        obj = cls()
+        obj.tags = tags
+        return obj
+
+    def _read(self, cls_name, tags):
+        fake = self._fake_file(cls_name, tags)
+        with mock.patch.object(scan.mutagen, "File", return_value=fake):
+            return scan.read_tags(Path("x.bin"))
+
+    def test_mp4_reads_copyright_atoms_and_trkn(self):
+        # mutagen MP4: atoms are lists, trkn is [(n, total)]
+        tags = self._read("MP4", {"\xa9art": ["Artist"], "\xa9alb": ["Album"],
+                                 "\xa9nam": ["Title"], "trkn": [(4, 6)]})
+        self.assertEqual(tags, {"artist": "Artist", "album": "Album",
+                               "title": "Title", "track": "4"})
+
+    def test_flac_reads_vorbis_comment_lists(self):
+        tags = self._read("FLAC", {"artist": ["Artist"], "album": ["Album"],
+                                  "title": ["Title"], "track": ["3"]})
+        self.assertEqual(tags, {"artist": "Artist", "album": "Album",
+                               "title": "Title", "track": "3"})
+
+    def test_mp3_reads_id3_frames(self):
+        tags = self._read("MP3", {"TPE1": self._Frame(["Artist"]),
+                                 "TALB": self._Frame(["Album"]),
+                                 "TIT2": self._Frame(["Title"]),
+                                 "TRCK": self._Frame(["3"])})
+        self.assertEqual(tags, {"artist": "Artist", "album": "Album",
+                               "title": "Title", "track": "3"})
+
+    def test_missing_tags_returns_empty(self):
+        self.assertEqual(self._read("MP4", {}), {"artist": "", "album": "",
+                                                 "title": "", "track": ""})
+
+
 class EndToEndTests(unittest.TestCase):
     def test_scan_temp_root(self):
         with tempfile.TemporaryDirectory() as td:

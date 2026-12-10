@@ -130,24 +130,77 @@ def _album_related(folder: str, album: str) -> bool:
     return False
 
 
+def _tag_text(v) -> str:
+    """Extract a plain string from a mutagen tag value.
+
+    Values differ per container: MP4 stores copyright atoms as lists
+    (['text']), ID3 frames expose .text, and Vorbis/FLAC comments can be
+    strings or lists. str() on a list/frame yields "['text']"/repr, so this
+    normalises to the actual value.
+    """
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        return str(v[0]) if v else ""
+    if hasattr(v, "text"):  # ID3 frame (TPE1/TALB/TIT2/TRCK)
+        t = v.text
+        return str(t[0]) if t else ""
+    return str(v)
+
+
 def read_tags(fp: Path) -> dict:
-    """Read the tags we care about. Returns {} if the file can't be read."""
+    """Read the tags we care about, per container. Returns {} if unreadable.
+
+    Key names differ per container: MP3 -> ID3 frames (TPE1/TALB/TIT2/TRCK),
+    MP4 -> copyright atoms (\\xa9art/\\xa9alb/\\xa9nam) plus a tuple-valued
+    'trkn', FLAC/Ogg -> Vorbis comments (lowercase artist/album/title/track).
+    Reading with the wrong keys, or str()'ing a list/frame, makes fully tagged
+    files look empty, so this picks the right keys per format.
+    """
     try:
         mf = mutagen.File(str(fp))
         if mf is None or mf.tags is None:
             return {}
-        t = mf.tags
-        def g(*keys):
+        tags = mf.tags
+        cn = mf.__class__.__name__
+
+        def get(*keys):
             for k in keys:
-                v = t.get(k)
+                v = tags.get(k)
                 if v:
-                    return str(v)
+                    return _tag_text(v)
             return ""
+
+        if cn == "MP4":
+            # mutagen stores the track number as [(n, total)] or (n, total)
+            trkn = tags.get("trkn")
+            track = ""
+            if trkn:
+                seq = trkn if isinstance(trkn, (list, tuple)) else [trkn]
+                first = seq[0] if seq else None
+                if isinstance(first, (list, tuple)) and first:
+                    track = str(first[0])
+                elif first is not None:
+                    track = str(first)
+            return {
+                "artist": get("\xa9art", "\xa9artist"),
+                "album": get("\xa9alb", "\xa9album"),
+                "title": get("\xa9nam", "\xa9title"),
+                "track": track,
+            }
+        if cn == "MP3":
+            return {
+                "artist": get("TPE1", "TPE2", "artist"),
+                "album": get("TALB", "album"),
+                "title": get("TIT2", "title"),
+                "track": get("TRCK", "track"),
+            }
+        # FLAC / Ogg / others: Vorbis comments (lowercase, list- or string-valued)
         return {
-            "artist": g("\xa9artist", "artist", "TPE1", "TXXX:artist"),
-            "album": g("\xa9album", "album", "TALB"),
-            "title": g("\xa9title", "title", "TIT2"),
-            "track": g("\xa9track", "track", "TRCK"),
+            "artist": get("artist", "ARTIST"),
+            "album": get("album", "ALBUM"),
+            "title": get("title", "TITLE"),
+            "track": get("track", "tracknumber"),
         }
     except Exception:
         return {}
@@ -351,6 +404,9 @@ def main(argv=None) -> int:
                     help="Triage CSV path (default: DATA_DIR/broken_albums_triage.csv)")
     ap.add_argument("--no-checkpoint", action="store_true",
                     help="Disable the resumable checkpoint")
+    ap.add_argument("--refresh", action="store_true",
+                    help="Clear the checkpoint first and re-read every file "
+                         "(use after changing tag-reading logic or when tags look stale)")
     args = ap.parse_args(argv)
 
     root = Path(args.root).expanduser().resolve()
@@ -359,6 +415,11 @@ def main(argv=None) -> int:
         return 2
     out = Path(args.output).expanduser() if args.output else config.DATA_DIR / "broken_albums_report.json"
     state = None if args.no_checkpoint else config.DATA_DIR / "broken_albums_scan_state.json"
+    if args.refresh and state is not None and state.exists():
+        try:
+            state.unlink()
+        except OSError:
+            pass
 
     pipeline_utils.configure_logging("scan_broken_albums")
     print(f"Scanning {root} ..." + (" (limit %d)" % args.limit if args.limit else ""))
