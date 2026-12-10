@@ -288,6 +288,80 @@ before any mutation scripts (06D, 06E) touch Spotify.
 
 ---
 
+## Utility — broken_albums_report.json
+
+### `broken_albums_report.json`
+
+| Field | Value |
+| ----- | ----- |
+| Written by | `scan_broken_albums.py` (read-only diagnostic) |
+| Read by | human review (optional future fixer) |
+| Config key | `config.DATA_DIR / "broken_albums_report.json"` (override with `--output`) |
+
+Read-only scan that groups audio by (artist, album) and flags suspicious albums:
+incomplete fragments (tiny track count + suggestive name), cross-folder splits
+(only album-related folders count — files from *other* albums sharing a tag in
+unrelated folders are ignored), duplicate titles/numbers, track 00, and missing
+track numbers. Legitimate multi-disc (`Disc1`/`Disc2` subfolders) is not flagged.
+Never moves/renames/deletes anything; it writes a report for human review. A
+resumable checkpoint (`broken_albums_scan_state.json`) is used and cleared on a
+complete run.
+
+**Schema:**
+```json
+{
+  "root": "<MUSIC_ROOT>",
+  "generated_at": "2026-12-09T21:00:00",
+  "scanned_files": 12345,
+  "albums": 4321,
+  "flagged_albums": 12,
+  "flag_counts": {"duplicate_titles": 4, "split_across_folders": 5},
+  "flags": [
+    {
+      "artist": "Artist",
+      "album": "Album",
+      "tracks": 12,
+      "folders": 2,
+      "flags": [{"type": "split_across_folders", "detail": 2}],
+      "sample_titles": ["Track A", "Track B"]
+    }
+  ]
+}
+```
+
+---
+
+## Utility — broken_albums_triage.csv
+
+### `broken_albums_triage.csv`
+
+| Field | Value |
+| ----- | ----- |
+| Written by | `scan_broken_albums.py --triage` |
+| Read by | human review |
+| Config key | `config.DATA_DIR / "broken_albums_triage.csv"` (override with `--triage-output`) |
+
+Prioritized, actionable view of the flagged albums, worst-first. **Tier 1** =
+fragments (tiny + suggestive name → quarantine), **Tier 2** = splits
+(album-related folders → review/merge), **Tier 3** = duplicates (dedupe),
+**Tier 4** = missing-only (verify, likely benign). Each row includes on-disk
+folder/file detail (`folder_detail`) and a suggested `action`. Read-only — it
+does not move or delete anything.
+
+**Columns:**
+
+| Column | Meaning |
+| ------ | ------- |
+| tier | 1 fragment, 2 split, 3 duplicate, 4 missing-only |
+| artist / album | album identity |
+| tracks / folders | file count / folder count for the group |
+| folder_detail | `foldername:filecount` for up to 4 folders |
+| flags | semicolon-separated flag types |
+| sample | up to 6 sample track titles |
+| action | suggested disposition |
+
+---
+
 ## Data Flow Diagram
 
 ```
