@@ -108,6 +108,9 @@ This is the `fkurevija/sonic-phoenix` fork of `drajb/sonic-phoenix`. See `SECURI
 |---------|-------------|
 | `bash setup.sh` | Install Python via uv, create `.venv`, install `requirements.txt`, validate `.env` |
 | `bash ultimate-music-manager/scripts/preflight.sh` | Run preflight checks |
+| `python audit_disc_misfile.py [--limit N] [--jsonl out]` | Read-only disc-misfile / missing-disc audit (bare-disc strays + missing disc tokens). |
+| `python audit_mbid_conflicts.py [--limit N] [--jsonl out]` | Read-only MBID-conflict scan (MBIDs with >1 ALBUM tag). |
+| `python rescan_media.py [navidrome|jellyfin|plex]` | Trigger full/library rescans on Navidrome → Jellyfin → Plex. |
 | `uv run pytest tests -q` | Run the test suite |
 | `uv run ruff check .` | Run the linter |
 

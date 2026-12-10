@@ -208,6 +208,19 @@ def _with_lyrics() -> int:
     return python("enrich_in_place.py", "--apply", "--lyrics")
 
 
+# Library audit / rescan (read-only surveys + media-server rescan)
+def audit_menu() -> None:
+    menu(
+        "Library Audit / Rescan",
+        [
+            ("Broken-album scan (read-only)", lambda: python("scan_broken_albums.py")),
+            ("Disc-misfile / missing-disc audit (read-only)", lambda: python("audit_disc_misfile.py")),
+            ("MBID-conflict scan (read-only)", lambda: python("audit_mbid_conflicts.py")),
+            ("Rescan media servers (Navidrome/Jellyfin/Plex)", lambda: python("rescan_media.py")),
+        ],
+    )
+
+
 # Status / utilities
 def status_menu() -> None:
     menu(
@@ -233,6 +246,7 @@ def main() -> None:
         ("7. Phase 6 — Spotify Sync", phase6_menu),
         ("8. Lidarr — Library Repair (Metadata Sync)", lidarr_menu),
         ("9. In-Place Enrichment (Lidarr-managed)", in_place_menu),
+        ("10. Library Audit / Rescan", audit_menu),
         ("0. Status & Utilities", status_menu),
     ]
     while True:
