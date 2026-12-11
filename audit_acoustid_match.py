@@ -20,7 +20,7 @@ Usage:
   python audit_acoustid_match.py --apply                  # write high-confidence tags
   python audit_acoustid_match.py --limit 50               # process at most N folders
 """
-import argparse, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, asyncio, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 from collections import defaultdict
 from pathlib import Path
 
@@ -46,6 +46,14 @@ if not MT_URLS:
 MT_MB_BASE = None
 
 MB_UA = "ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)"
+
+# optional Shazam
+SHAZAM_OK = False
+try:
+    import shazamio  # noqa: F401
+    SHAZAM_OK = True
+except Exception:
+    SHAZAM_OK = False
 
 
 def mt_get(path, service="musicbrainz"):
@@ -186,6 +194,47 @@ def acoustid_lookup(fp, duration):
         return {"__err__": str(e)}
 
 
+# ---- shazam (path 3) --------------------------------------------------------
+async def _shazam_batch(items):
+    """items: list of (folder, track_path). Returns dict folder -> (artist, title)."""
+    import asyncio
+    from shazamio import Shazam
+    shazam = Shazam()
+    results = {}
+    sem = asyncio.Semaphore(5)
+
+    async def one(folder, track):
+        async with sem:
+            try:
+                out = await shazam.recognize(track)
+            except Exception:
+                return
+        track_match = out.get("track") or {}
+        if not track_match:
+            return
+        artist_block = track_match.get("artist")
+        if isinstance(artist_block, dict):
+            artist = artist_block.get("name")
+        else:
+            artist = track_match.get("subtitle")
+        title = track_match.get("title")
+        if artist and title:
+            results[folder] = (artist, title)
+
+    await asyncio.gather(*(one(f, t) for f, t in items))
+    return results
+
+
+def shazam_recognize(items):
+    if not SHAZAM_OK:
+        return {}
+    try:
+        return asyncio.run(_shazam_batch(items))
+    except Exception as e:
+        print(f"    [shazam batch error: {e}]")
+        return {}
+
+
 def main():
     ap = argparse.ArgumentParser(description="Identify untagged albums via MusicBrainz + AcoustID.")
     ap.add_argument("--apply", action="store_true", help="write high-confidence tags")
@@ -207,6 +256,7 @@ def main():
         return
 
     applied = []; queued = []; errors = []
+    shazam_items = []  # (folder, track, artist, album, nfiles) deferred to shazam batch
     for i, folder in enumerate(untagged, 1):
         if not os.path.isdir(folder):
             continue
@@ -302,9 +352,54 @@ def main():
                     break
                 time.sleep(0.6)
         if not matched:
-            print("no high-confidence release")
-            queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
-                           "reason": "no high-confidence MB release"})
+            if SHAZAM_OK:
+                shazam_items.append((folder, files[0], folder_artist, folder_album, nfiles))
+            else:
+                print("no high-confidence release")
+                queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                               "reason": "no high-confidence MB release"})
+
+    # Path 3: Shazam batch for everything still unmatched
+    if shazam_items and SHAZAM_OK:
+        print(f"\n--- Shazam batch: {len(shazam_items)} folders ---")
+        results = shazam_recognize([(f, t) for f, t, _, _, _ in shazam_items])
+        for folder, track, fa, alb, nf in shazam_items:
+            if folder in results:
+                artist, title = results[folder]
+                mres = mb_search_release(artist, title)
+                if "__http__" not in mres and "__err__" not in mres:
+                    releases = mres.get("releases", [])
+                    rel, date = pick_high_confidence(releases, alb, nf)
+                    if rel:
+                        alb_title = rel.get("title", alb)
+                        ac = rel.get("artist-credit", [])
+                        artist_mb = ac[0].get("name", "") if ac and isinstance(ac[0], dict) else artist
+                        if args.apply:
+                            sfiles = audio_files(folder)
+                            ok, n = apply_tags(sfiles, alb_title, artist_mb, date)
+                            if ok and n == nf:
+                                applied.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                                                "album": alb_title, "artist": artist_mb,
+                                                "date": date, "n": n})
+                                print(f"APPLIED (shazam) -> {alb_title!r} / {date} ({nf}f)")
+                            else:
+                                print("apply failed")
+                                queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                                               "reason": f"apply failed ({n}/{nf})"})
+                        else:
+                            queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                                           "proposed": {"album": alb_title, "artist": artist_mb,
+                                                        "date": date},
+                                           "reason": "high (dry-run)"})
+                            print(f"QUEUE   (shazam) -> {alb_title!r} / {date} (dry-run)")
+                        continue
+                print(f"  {folder}: Shazam -> {artist} - {title} but no high-confidence MB release")
+                queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                               "reason": "shazam match, no high-confidence MB release"})
+            else:
+                print(f"  {folder}: Shazam no match")
+                queued.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),
+                               "reason": "no shazam match"})
 
     print(f"\n=== DONE: applied={len(applied)} queued={len(queued)} errors={len(errors)} ===")
     out = {"applied": applied, "queued_for_review": queued, "errors": errors}
