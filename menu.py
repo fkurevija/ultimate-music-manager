@@ -217,6 +217,8 @@ def audit_menu() -> None:
             ("Disc-misfile / missing-disc audit (read-only)", lambda: python("audit_disc_misfile.py")),
             ("MBID-conflict scan (read-only)", lambda: python("audit_mbid_conflicts.py")),
             ("Duplicate album check (filesystem + Jellyfin/Plex/Navidrome)", lambda: python("duplicate_albums.py")),
+            ("Structural audit — phantom/empty folders + year-dups (read-only)", lambda: python("audit_structural.py")),
+            ("Artist-tag audit — within-album + folder-vs-tag mismatches (read-only)", lambda: python("audit_artist_tags.py")),
             ("AcoustID + MusicBrainz untagged-album match (read-only)", lambda: python("audit_acoustid_match.py")),
             ("Rescan media servers (Navidrome/Jellyfin/Plex)", lambda: python("rescan_media.py")),
         ],
