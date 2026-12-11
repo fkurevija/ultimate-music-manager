@@ -177,6 +177,8 @@ def lidarr_menu() -> None:
             ("Step 3 — Filter studio albums/EPs only", lambda: python("filter_studio_albums.py")),
             ("Step 4 — Add missing studio albums to Lidarr", lambda: python("add_to_lidarr_v3.py")),
             ("Step 5 — Unmonitor non-studio albums", lambda: python("unmonitor_non_studio.py")),
+            ("Sync Lidarr DB after repair (dry-run)", lambda: python("lidarr_sync.py")),
+            ("Sync Lidarr DB after repair (--apply)", lambda: python("lidarr_sync.py", "--apply")),
             ("Step 6 — Push Lidarr metadata to file tags (--apply)", lambda: python("enrich_in_place.py", "--apply")),
             ("Step 6 — Push Lidarr metadata to file tags (--dry preview)", lambda: python("enrich_in_place.py", "--dry")),
         ],
