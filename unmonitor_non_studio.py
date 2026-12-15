@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unmonitor non-studio albums in Lidarr and delete their folders from disk.
+"""Unmonitor non-studio albums in Trackseerr/Lidarr and delete their folders from disk.
 
 After deleting folders, reconciles Lidarr's TrackFiles rows with the filesystem
 (see lidarr_sync.py) so the DB does not keep stale rows.
@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 from urllib.error import HTTPError
 
+from trackseerr_client import create_library_client, TrackseerrClient
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from config import LIDARR_API_URL
@@ -27,29 +29,103 @@ if not LIDARR_API_KEY:
         cfg = cfg / "config.xml"
     if cfg.is_file():
         m = re.search(r"<ApiKey>(.*?)</ApiKey>", cfg.read_text(encoding="utf-8", errors="ignore"), re.S)
-        LIDARR_API_KEY = m.group(1).strip() if m else ""
+        if m:
+            LIDARR_API_KEY = m[1].strip()
 
-LID = LIDARR_API_URL.rstrip("/")
 MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/mnt/Storage/Music")
 LIDARR_CONTAINER = os.environ.get("LIDARR_CONTAINER", "lidarr")
 
-def lid_get(path):
-    req = urllib.request.Request(f"{LID}{path}?apikey={LIDARR_API_KEY}")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
 
-def lid_put(path, data):
-    req = urllib.request.Request(
-        f"{LID}{path}?apikey={LIDARR_API_KEY}",
-        data=json.dumps(data).encode(),
-        headers={'Content-Type': 'application/json'},
-        method='PUT'
-    )
+class LidarrClient:
+    """Minimal Lidarr client used by the library-manager selector.
+
+    The unmonitor workflow talks to Lidarr over its HTTP API directly (see
+    _request/_fetch_albums), so this only needs a reachable base URL and a
+    health probe; it keeps the factory interface symmetric with TrackseerrClient.
+    """
+
+    def __init__(self, url: str, api_key: str = ""):
+        self.url = url.rstrip("/")
+        self.api_key = api_key or ""
+
+    def test_connection(self) -> dict:
+        try:
+            req = urllib.request.Request(
+                f"{self.url}/api/v1/system/health",
+                headers={"X-Api-Key": self.api_key} if self.api_key else {},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return {"success": resp.status == 200, "message": "Lidarr is reachable"}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+def _request(client, method, path, payload=None):
+    url = f"{client.url}{path}"
+    data = json.dumps(payload).encode() if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    token = getattr(client, "feed_token", "") or getattr(client, "api_key", "")
+    if token:
+        headers["X-Api-Key"] = token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
+            body = r.read()
+            if method == "GET":
+                return json.loads(body) if body else r.status
+            # Mutations return the status code, not the body: Lidarr answers
+            # PUT /album/{id} with the updated album object and callers check
+            # the code (main() tests `status in (200, 202, 204)`).
             return r.status
     except HTTPError as e:
+        # Same contract lid_put had: surface failed mutations as a status code
+        # instead of crashing the batch. GET failures propagate (fail fast).
+        if method == "GET":
+            raise
         return e.code
+
+def _is_trackseerr(client):
+    return isinstance(client, TrackseerrClient)
+
+def _album_monitored_url(client, album_id):
+    """Relative path for the monitored-update endpoint; _request prefixes client.url."""
+    if _is_trackseerr(client):
+        return f"/api/library/albums/{album_id}/monitored"
+    return f"/api/v1/album/{album_id}"
+
+def _fetch_albums(client):
+    """Return [{'id', 'foreignAlbumId', 'monitored'}] from the active library manager."""
+    if _is_trackseerr(client):
+        albums = []
+        page = 1
+        page_size = 100
+        while True:
+            batch = _request(client, "GET", f"/api/library/albums?page={page}&pageSize={page_size}")
+            if isinstance(batch, dict):
+                batch = batch.get("albums") or batch.get("data") or []
+            albums.extend(batch)
+            if len(batch) < page_size:
+                break
+            page += 1
+        return [{
+            "id": a.get("id"),
+            "foreignAlbumId": a.get("foreign_album_id"),
+            "monitored": bool(a.get("monitored")),
+        } for a in albums if a.get("id")]
+
+    data = _request(client, "GET", "/api/v1/album")
+    data = data.get("records", data) if isinstance(data, dict) else data
+    # Lidarr's PUT /album/{id} expects the full album object, so keep the
+    # payloads intact here instead of reducing them to three fields.
+    return [a for a in data if a.get("id")]
+
+def _set_monitored(client, album, monitored):
+    if _is_trackseerr(client):
+        return _request(client, "PUT", _album_monitored_url(client, album["id"]), {"monitored": monitored})
+    payload = dict(album)
+    payload["monitored"] = monitored
+    # Lidarr expects the full album object; re-fetch is unnecessary because the
+    # list entry already carries the fields the PUT accepts.
+    return _request(client, "PUT", _album_monitored_url(client, album["id"]), payload)
 
 def find_album_folder(artist, album):
     """Find the album folder on disk by artist+album name match."""
@@ -64,10 +140,10 @@ def find_album_folder(artist, album):
 
 def main():
     non_studio = json.load(open('/tmp/non_studio_matches.json'))
+    client = create_library_client()
 
-    # Get existing Lidarr albums
-    albums = lid_get("/album")
-    albums = albums.get('records', albums) if isinstance(albums, dict) else albums
+    # Get existing albums from the active library manager
+    albums = _fetch_albums(client)
     by_fid = {a.get('foreignAlbumId'): a for a in albums if a.get('foreignAlbumId')}
 
     # Also add Klaus Adamaschek & Shiregreen
@@ -94,9 +170,8 @@ def main():
         lidarr_album = by_fid.get(mbid) if mbid else None
         if lidarr_album:
             if lidarr_album.get('monitored'):
-                lidarr_album['monitored'] = False
-                status = lid_put(f"/album/{lidarr_album['id']}", lidarr_album)
-                if status in (200, 202):
+                status = _set_monitored(client, lidarr_album, False)
+                if status in (200, 202, 204):
                     print(f"  Unmonitored in Lidarr (id={lidarr_album['id']})")
                     unmonitored.append(entry)
                 else:
