@@ -177,6 +177,8 @@ def lidarr_menu() -> None:
             ("Step 3 — Filter studio albums/EPs only", lambda: python("filter_studio_albums.py")),
             ("Step 4 — Add missing studio albums to Lidarr", lambda: python("add_to_lidarr_v3.py")),
             ("Step 5 — Unmonitor non-studio albums", lambda: python("unmonitor_non_studio.py")),
+            ("Sync Lidarr DB after repair (dry-run)", lambda: python("lidarr_sync.py")),
+            ("Sync Lidarr DB after repair (--apply)", lambda: python("lidarr_sync.py", "--apply")),
             ("Step 6 — Push Lidarr metadata to file tags (--apply)", lambda: python("enrich_in_place.py", "--apply")),
             ("Step 6 — Push Lidarr metadata to file tags (--dry preview)", lambda: python("enrich_in_place.py", "--dry")),
         ],
@@ -208,6 +210,23 @@ def _with_lyrics() -> int:
     return python("enrich_in_place.py", "--apply", "--lyrics")
 
 
+# Library audit / rescan (read-only surveys + media-server rescan)
+def audit_menu() -> None:
+    menu(
+        "Library Audit / Rescan",
+        [
+            ("Broken-album scan (read-only)", lambda: python("scan_broken_albums.py")),
+            ("Disc-misfile / missing-disc audit (read-only)", lambda: python("audit_disc_misfile.py")),
+            ("MBID-conflict scan (read-only)", lambda: python("audit_mbid_conflicts.py")),
+            ("Duplicate album check (filesystem + Jellyfin/Plex/Navidrome)", lambda: python("duplicate_albums.py")),
+            ("Structural audit — phantom/empty folders + year-dups (read-only)", lambda: python("audit_structural.py")),
+            ("Artist-tag audit — within-album + folder-vs-tag mismatches (read-only)", lambda: python("audit_artist_tags.py")),
+            ("AcoustID + MusicBrainz untagged-album match (read-only)", lambda: python("audit_acoustid_match.py")),
+            ("Rescan media servers (Navidrome/Jellyfin/Plex)", lambda: python("rescan_media.py")),
+        ],
+    )
+
+
 # Status / utilities
 def status_menu() -> None:
     menu(
@@ -233,6 +252,7 @@ def main() -> None:
         ("7. Phase 6 — Spotify Sync", phase6_menu),
         ("8. Lidarr — Library Repair (Metadata Sync)", lidarr_menu),
         ("9. In-Place Enrichment (Lidarr-managed)", in_place_menu),
+        ("10. Library Audit / Rescan", audit_menu),
         ("0. Status & Utilities", status_menu),
     ]
     while True:

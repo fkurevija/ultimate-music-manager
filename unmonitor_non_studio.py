@@ -1,16 +1,39 @@
 #!/usr/bin/env python3
-"""Unmonitor non-studio albums in Trackseerr/Lidarr and delete their folders from disk."""
+"""Unmonitor non-studio albums in Trackseerr/Lidarr and delete their folders from disk.
+
+After deleting folders, reconciles Lidarr's TrackFiles rows with the filesystem
+(see lidarr_sync.py) so the DB does not keep stale rows.
+"""
 import json
 import os
+import re
 import shutil
+import subprocess
+import sys
 import urllib.request
+from pathlib import Path
 from urllib.error import HTTPError
 
 from trackseerr_client import create_library_client, TrackseerrClient
 
-KEY = "62db651bc4b141e5ab3cd1440920c98f"
-# LID is now dynamic based on the client
-MUSIC_ROOT = "/mnt/Storage/Music"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from config import LIDARR_API_URL
+except Exception:
+    LIDARR_API_URL = os.environ.get("LIDARR_API_URL", "http://localhost:8686/api/v1")
+LIDARR_API_KEY = os.environ.get("LIDARR_API_KEY", "")
+
+if not LIDARR_API_KEY:
+    cfg = Path(os.environ.get("LIDARR_CONFIG_PATH", ""))
+    if cfg.is_dir():
+        cfg = cfg / "config.xml"
+    if cfg.is_file():
+        m = re.search(r"<ApiKey>(.*?)</ApiKey>", cfg.read_text(encoding="utf-8", errors="ignore"), re.S)
+        if m:
+            LIDARR_API_KEY = m[1].strip()
+
+MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/mnt/Storage/Music")
+LIDARR_CONTAINER = os.environ.get("LIDARR_CONTAINER", "lidarr")
 
 
 class LidarrClient:
@@ -40,7 +63,7 @@ def _request(client, method, path, payload=None):
     url = f"{client.url}{path}"
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"}
-    token = getattr(client, "feed_token", "")
+    token = getattr(client, "feed_token", "") or getattr(client, "api_key", "")
     if token:
         headers["X-Api-Key"] = token
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -170,6 +193,29 @@ def main():
     json.dump(unmonitored, open('/tmp/unmonitored_non_studio.json', 'w'), indent=2, ensure_ascii=False)
     json.dump(deleted, open('/tmp/deleted_non_studio.json', 'w'), indent=2, ensure_ascii=False)
     json.dump(errors, open('/tmp/unmonitor_errors.json', 'w'), indent=2, ensure_ascii=False)
+
+    if deleted and os.environ.get("NO_LIDARR_SYNC") != "1":
+        print("\nSyncing Lidarr DB (removing stale TrackFiles rows) ...")
+        sync_cmd = [
+            sys.executable,
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "lidarr_sync.py"),
+            "--apply",
+            "--api-url", LIDARR_API_URL,
+            "--api-key", LIDARR_API_KEY,
+            "--container", LIDARR_CONTAINER,
+            "--music-root", MUSIC_ROOT,
+        ]
+        db = os.environ.get("LIDARR_DB")
+        if not db and os.environ.get("LIDARR_CONFIG_PATH"):
+            cfg = Path(os.environ["LIDARR_CONFIG_PATH"])
+            db = str((cfg / "lidarr.db") if cfg.is_dir() else cfg.parent / "lidarr.db")
+        if db:
+            sync_cmd += ["--db", db]
+            result = subprocess.run(sync_cmd)
+            if result.returncode != 0:
+                print("WARNING: Lidarr DB sync failed (exit %s); run lidarr_sync.py --apply manually" % result.returncode)
+        else:
+            print("WARNING: set LIDARR_DB or LIDARR_CONFIG_PATH so the sync can find lidarr.db; skipping sync.")
 
     print(f"\n=== Results ===")
     print(f"Unmonitored in Lidarr: {len(unmonitored)}")

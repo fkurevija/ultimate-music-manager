@@ -503,6 +503,31 @@ This updates ID3/FLAC tags (artist, album, title, date) and embeds cover art dir
 - **enrich_in_place.py --apply**: 26,286 scanned, 18 newly tagged, 21,704 resumed, 0 failures
 - **Disc tag fix**: Merged `12 Vinyl 01`/`12 Vinyl 02` subfolders for Rhapsody of Fire - Dark Wings of Steel into one folder; all 12 files tagged disc 1+2 of 2
 
+### Keeping the Lidarr DB in sync after library repairs
+
+Deleting/moving folders in a repair leaves Lidarr's `TrackFiles` rows pointing at
+paths that no longer exist. Do **not** run a full `RescanFolders` for this: it
+walks the whole root and unlinks thousands of valid rows while the audio remains
+(measured 23,882 -> 22,074, with 1,803 removed paths still present).
+
+`lidarr_sync.py` removes only rows whose host path is genuinely absent and
+unlinks those tracks; every existing row is left alone. Dry-run by default:
+
+```bash
+python lidarr_sync.py                 # report stale rows/tracks/albums
+python lidarr_sync.py --apply         # backup + one transaction + restart Lidarr
+```
+
+`--apply` requires Lidarr stopped; pass `--container <name>` (or set
+`LIDARR_CONTAINER`) and it stops/restarts the container for you. Set `LIDARR_DB`
+or `LIDARR_CONFIG_PATH` so it can find `lidarr.db`; `LIDARR_MUSIC_ROOT` defaults
+to `/mnt/Storage/Music`, `LIDARR_CONTAINER_ROOT` to `/media/Music`.
+
+`unmonitor_non_studio.py` now calls the sync automatically after deleting folders
+(set `NO_LIDARR_SYNC=1` to skip). Add the same step after any manual deletion or
+move. The script does not delete albums or re-link artists; it only removes stale
+file rows. Use the album-identity repair for those.
+
 ## Beets Integration
 
 Beets is installed at `/usr/bin/beet` with config at `/home/fkurevija/.config/beets/config.yaml`. Configured for in-place import:
