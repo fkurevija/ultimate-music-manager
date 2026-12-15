@@ -67,22 +67,30 @@ def _request(client, method, path, payload=None):
     if token:
         headers["X-Api-Key"] = token
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        body = r.read()
-        return json.loads(body) if body else r.status
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            body = r.read()
+            if method == "GET":
+                return json.loads(body) if body else r.status
+            # Mutations return the status code, not the body: Lidarr answers
+            # PUT /album/{id} with the updated album object and callers check
+            # the code (main() tests `status in (200, 202, 204)`).
+            return r.status
+    except HTTPError as e:
+        # Same contract lid_put had: surface failed mutations as a status code
+        # instead of crashing the batch. GET failures propagate (fail fast).
+        if method == "GET":
+            raise
+        return e.code
 
 def _is_trackseerr(client):
     return isinstance(client, TrackseerrClient)
 
-def _albums_url(client):
-    if _is_trackseerr(client):
-        return f"{client.url}/api/library/albums"
-    return f"{client.url}/api/v1/album"
-
 def _album_monitored_url(client, album_id):
+    """Relative path for the monitored-update endpoint; _request prefixes client.url."""
     if _is_trackseerr(client):
-        return f"{client.url}/api/library/albums/{album_id}/monitored"
-    return f"{client.url}/api/v1/album/{album_id}"
+        return f"/api/library/albums/{album_id}/monitored"
+    return f"/api/v1/album/{album_id}"
 
 def _fetch_albums(client):
     """Return [{'id', 'foreignAlbumId', 'monitored'}] from the active library manager."""
