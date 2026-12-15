@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Trackseer client for ultimate-music-manager.
-Provides the same interface as the Lidarr client but for Trackseer API.
+Trackseerr client for ultimate-music-manager.
+Provides the same interface as the Lidarr client but for Trackseerr API.
 """
 import requests
 import logging
@@ -10,16 +10,16 @@ from typing import Dict, List, Optional, Any
 logger = logging.getLogger(__name__)
 
 
-class TrackseerClient:
-    """Client for interacting with Trackseer API"""
+class TrackseerrClient:
+    """Client for interacting with Trackseerr API"""
 
     def __init__(self, url: str, feed_token: str = ""):
         """
-        Initialize Trackseer client
+        Initialize Trackseerr client
 
         Args:
-            url: Trackseer base URL (e.g., http://trackseer:5250)
-            feed_token: Trackseer feed token (optional, for webhook/feeds)
+            url: Trackseerr base URL (e.g., http://trackseerr:5250)
+            feed_token: Trackseerr feed token (optional, for webhook/feeds)
         """
         self.url = url.rstrip('/')
         self.feed_token = feed_token
@@ -32,7 +32,7 @@ class TrackseerClient:
 
     def test_connection(self) -> Dict:
         """
-        Test connection to Trackseer
+        Test connection to Trackseerr
 
         Returns:
             Dict with success status and message
@@ -48,7 +48,7 @@ class TrackseerClient:
                 data = response.json()
                 return {
                     'success': True,
-                    'message': f"Connected to Trackseer v{data.get('version', 'unknown')}",
+                    'message': f"Connected to Trackseerr v{data.get('version', 'unknown')}",
                     'version': data.get('version')
                 }
             elif response.status_code == 401:
@@ -64,17 +64,17 @@ class TrackseerClient:
         except requests.exceptions.ConnectionError:
             return {
                 'success': False,
-                'error': 'Could not connect to Trackseer. Please check the URL.'
+                'error': 'Could not connect to Trackseerr. Please check the URL.'
             }
         except Exception as e:
-            logger.error(f"Error testing Trackseer connection: {e}")
+            logger.error(f"Error testing Trackseerr connection: {e}")
             return {
                 'success': False,
                 'error': str(e)
             }
 
     def _headers(self) -> Dict[str, str]:
-        """Get headers for Trackseer API requests"""
+        """Get headers for Trackseerr API requests"""
         headers = {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
@@ -84,21 +84,21 @@ class TrackseerClient:
         return headers
 
     def _get(self, path: str, params: dict = None):
-        """Make GET request to Trackseer API"""
+        """Make GET request to Trackseerr API"""
         url = f"{self.url}{path}"
         response = requests.get(url, headers=self.headers, params=params, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post(self, path: str, json_data: dict = None):
-        """Make POST request to Trackseer API"""
+        """Make POST request to Trackseerr API"""
         url = f"{self.url}{path}"
         response = requests.post(url, headers=self.headers, json=json_data, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post_sync(self, path: str, payload: dict = None):
-        """Make POST request to Trackseer sync webhook"""
+        """Make POST request to Trackseerr sync webhook"""
         url = f"{self.url}{path}"
         response = requests.post(url, headers=self.headers, json=payload, timeout=10)
         response.raise_for_status()
@@ -247,12 +247,12 @@ class TrackseerClient:
         return self._post("/api/sync/webhook", payload)
 
 
-def create_trackseer_client(url: str = None, feed_token: str = None):
-    """Factory function to create TrackseerClient from environment"""
+def create_trackseerr_client(url: str = None, feed_token: str = None):
+    """Factory function to create TrackseerrClient from environment"""
     import os
-    url = url or os.environ.get("TRACKSEER_URL", "http://trackseer:5250")
+    url = url or os.environ.get("TRACKSEERR_URL", "http://trackseerr:5250")
     feed_token = feed_token or os.environ.get("FEED_TOKEN", "")
-    return TrackseerClient(url, feed_token)
+    return TrackseerrClient(url, feed_token)
 
 
 def create_lidarr_client(url: str = None, api_key: str = None):
@@ -268,7 +268,7 @@ def create_lidarr_client(url: str = None, api_key: str = None):
     return LidarrClient(url, api_key)
 
 
-def _trackseer_library_mode(client) -> str:
+def _trackseerr_library_mode(client) -> str:
     """Read Trackseerr's library-manager mode (native|lidarr), or '' if unreadable."""
     try:
         data = client._get("/api/settings/media-management")
@@ -278,43 +278,43 @@ def _trackseer_library_mode(client) -> str:
         return ""
 
 
-def create_library_client(use_trackseer: Optional[bool] = None):
+def create_library_client(use_trackseerr: Optional[bool] = None):
     """Pick the active library manager.
 
     If one backend is configured and reachable, use it. If both are reachable,
     follow Trackseerr's own library-manager switch (native -> Trackseerr,
-    lidarr -> Lidarr). An explicit ``use_trackseer`` or UMM_REQUEST_BACKEND
+    lidarr -> Lidarr). An explicit ``use_trackseerr`` or UMM_REQUEST_BACKEND
     overrides the automatic choice.
     """
     import os
 
     lidarr = create_lidarr_client()
-    trackseer = create_trackseer_client()
+    trackseerr = create_trackseerr_client()
     lidarr_ok = bool(lidarr.test_connection().get("success"))
-    trackseer_ok = bool(trackseer.test_connection().get("success"))
+    trackseerr_ok = bool(trackseerr.test_connection().get("success"))
 
-    if use_trackseer is None:
+    if use_trackseerr is None:
         override = os.environ.get("UMM_REQUEST_BACKEND")
         if override:
-            use_trackseer = override.lower() == "trackseer"
-        elif lidarr_ok and trackseer_ok:
-            mode = _trackseer_library_mode(trackseer)
+            use_trackseerr = override.lower() == "trackseerr"
+        elif lidarr_ok and trackseerr_ok:
+            mode = _trackseerr_library_mode(trackseerr)
             # Unknown/unreadable mode defaults to native (Trackseerr).
-            use_trackseer = mode in ("", "native", "trackseer")
+            use_trackseerr = mode in ("", "native", "trackseerr")
         else:
-            use_trackseer = trackseer_ok and not lidarr_ok
-            if not trackseer_ok and not lidarr_ok:
+            use_trackseerr = trackseerr_ok and not lidarr_ok
+            if not trackseerr_ok and not lidarr_ok:
                 # Neither is reachable: keep the previous default rather than
                 # hanging the caller on a second failed probe.
-                use_trackseer = False
+                use_trackseerr = False
 
-    return create_trackseer_client() if use_trackseer else lidarr
+    return create_trackseerr_client() if use_trackseerr else lidarr
 
 
-def create_request_client(use_trackseer: bool = None):
+def create_request_client(use_trackseerr: bool = None):
     """Factory function to create the appropriate library client.
 
     Defaults to the dynamic library-manager selection (see
-    create_library_client); UMM_REQUEST_BACKEND=trackseer|lidarr forces a side.
+    create_library_client); UMM_REQUEST_BACKEND=trackseerr|lidarr forces a side.
     """
-    return create_library_client(use_trackseer)
+    return create_library_client(use_trackseerr)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Unmonitor non-studio albums in Trackseer/Lidarr and delete their folders from disk."""
+"""Unmonitor non-studio albums in Trackseerr/Lidarr and delete their folders from disk."""
 import json
 import os
 import shutil
 import urllib.request
 from urllib.error import HTTPError
 
-from trackseer_client import create_library_client, TrackseerClient
+from trackseerr_client import create_library_client, TrackseerrClient
 
 KEY = "62db651bc4b141e5ab3cd1440920c98f"
 # LID is now dynamic based on the client
@@ -18,7 +18,7 @@ class LidarrClient:
 
     The unmonitor workflow talks to Lidarr over its HTTP API directly (see
     _request/_fetch_albums), so this only needs a reachable base URL and a
-    health probe; it keeps the factory interface symmetric with TrackseerClient.
+    health probe; it keeps the factory interface symmetric with TrackseerrClient.
     """
 
     def __init__(self, url: str, api_key: str = ""):
@@ -48,22 +48,22 @@ def _request(client, method, path, payload=None):
         body = r.read()
         return json.loads(body) if body else r.status
 
-def _is_trackseer(client):
-    return isinstance(client, TrackseerClient)
+def _is_trackseerr(client):
+    return isinstance(client, TrackseerrClient)
 
 def _albums_url(client):
-    if _is_trackseer(client):
+    if _is_trackseerr(client):
         return f"{client.url}/api/library/albums"
     return f"{client.url}/api/v1/album"
 
 def _album_monitored_url(client, album_id):
-    if _is_trackseer(client):
+    if _is_trackseerr(client):
         return f"{client.url}/api/library/albums/{album_id}/monitored"
     return f"{client.url}/api/v1/album/{album_id}"
 
 def _fetch_albums(client):
     """Return [{'id', 'foreignAlbumId', 'monitored'}] from the active library manager."""
-    if _is_trackseer(client):
+    if _is_trackseerr(client):
         albums = []
         page = 1
         page_size = 100
@@ -88,7 +88,7 @@ def _fetch_albums(client):
     return [a for a in data if a.get("id")]
 
 def _set_monitored(client, album, monitored):
-    if _is_trackseer(client):
+    if _is_trackseerr(client):
         return _request(client, "PUT", _album_monitored_url(client, album["id"]), {"monitored": monitored})
     payload = dict(album)
     payload["monitored"] = monitored
