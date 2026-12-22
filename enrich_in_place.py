@@ -147,59 +147,6 @@ def host_path(lidarr_path: str) -> Path | None:
     return None
 
 
-def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None,
-                     refresh: bool = False) -> dict[str, dict]:
-    albums = api_get("/album", api_key)
-    if not isinstance(albums, list):
-        raise SystemExit("[error] unexpected /album response")
-    if artist_id:
-        albums = [a for a in albums if a.get("artistId") == artist_id]
-    if album_id:
-        albums = [a for a in albums if a.get("id") == album_id]
-    albums = [a for a in albums if (a.get("statistics") or {}).get("trackFileCount", 0) > 0]
-    album_by_id = {a["id"]: a for a in albums}
-    if not albums:
-        return {}
-
-    path_map: dict[str, dict] = {}
-
-    def work(album: dict) -> None:
-        aid = album["id"]
-        try:
-            trackfiles = cached_api_get(f"/trackfile?albumId={aid}", api_key, force=refresh)
-            tracks = cached_api_get(f"/track?albumId={aid}", api_key, force=refresh)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[warn] album {aid} metadata fetch failed: {exc}")
-            return
-        track_by_file = {t.get("trackFileId"): t for t in tracks if t.get("trackFileId")}
-        artist = (album.get("artist") or {}).get("artistName") or "Unknown Artist"
-        release = album.get("releaseDate") or ""
-        year = release[:4] if release else ""
-        images = album.get("images") or []
-        cover = next((i.get("remoteUrl") or i.get("url") for i in images if i.get("coverType") == "cover"), None)
-        for tf in trackfiles:
-            hp = host_path(tf.get("path", ""))
-            if hp is None:
-                continue
-            track = track_by_file.get(tf.get("id"), {})
-            path_map[str(hp)] = {
-                "artist": artist,
-                "album": album.get("title") or "Unknown Album",
-                "title": track.get("title") or Path(tf.get("path", "")).stem,
-                "track_number": str(track.get("trackNumber") or ""),
-                "disc_number": str(track.get("discNumber") or ""),
-                "total_discs": str(track.get("discCount") or ""),
-                "year": year,
-                "cover_url": cover,
-                "source": "Lidarr",
-                "album_id": aid,
-            }
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(work, albums))
-    return path_map
-
-
 def acoustid_lookup(path: Path) -> dict | None:
     if not config.ACOUSTID_API_KEY:
         return None
