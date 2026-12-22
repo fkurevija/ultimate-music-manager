@@ -1,0 +1,12 @@
+[tool.ruff]
+# Scope: only the live pipeline. `archive/` holds retired scripts and the
+# nested `ultimate-music-manager/` folder is a duplicate checkout; neither is
+# maintained against lint rules.
+extend-exclude = ["archive", "ultimate-music-manager", "Duplicates_Staging", "__pycache__"]
+
+[tool.ruff.lint]
+# Enforced in CI. These are the pyflakes/pycodestyle error classes that are
+# clean across the repo today: syntax errors (E9), invalid comparisons (F63),
+# statement errors (F7) and undefined names / bad references (F82). Widen this
+# list (e.g. add F401, F841) as the existing findings are cleared.
+select = ["E9", "F63", "F7", "F82"]

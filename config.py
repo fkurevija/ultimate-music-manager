@@ -33,7 +33,7 @@ Optional environment variables (with defaults)
 SORTED_ROOT        default: ``<MUSIC_ROOT>/Sorted``
 DATA_DIR           default: ``<MUSIC_ROOT>/.data`` | Machine-generated JSON artifacts
 STATE_DIR          default: ``<MUSIC_ROOT>/.state`` | Durable state: backups, origin maps, reports, stage ledger
-DUPLICATES_STAGING default: ``<MUSIC_ROOT>/sonic-phoenix/Duplicates_Staging``
+DUPLICATES_STAGING default: ``<repo>/Duplicates_Staging`` (next to config.py)
 UNIDENTIFIED_DIR   default: ``<SORTED_ROOT>/Unidentified``
 FFMPEG_BIN         default: ``<MUSIC_ROOT>/ffmpeg/bin`` (optional; only used
                    by Shazam scripts that need to decode non-MP3 formats)
