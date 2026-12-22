@@ -375,7 +375,8 @@ def main():
                         ac = rel.get("artist-credit", [])
                         artist_mb = ac[0].get("name", "") if ac and isinstance(ac[0], dict) else artist
                         if args.apply:
-                            sfiles = audio_files(folder)
+                            sfiles = [os.path.join(dp, fn) for dp, dns, fns in os.walk(folder)
+                                      for fn in fns if os.path.splitext(fn)[1].lower() in AUD]
                             ok, n = apply_tags(sfiles, alb_title, artist_mb, date)
                             if ok and n == nf:
                                 applied.append({"folder": os.path.relpath(folder, config.MUSIC_ROOT),

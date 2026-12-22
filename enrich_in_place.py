@@ -147,16 +147,21 @@ def host_path(lidarr_path: str) -> Path | None:
     return None
 
 
-def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) -> dict[str, dict]:
-    albums = api_get("/album", api_key)
+def build_lidarr_map(api_key: str, artist_ids: list[int], album_ids: list[int], *, force: bool = False) -> dict[str, dict]:
+    """Build a mapping from local file paths to Lidarr metadata.
+
+    Queries Lidarr's /album endpoint (optionally filtered by artist/album IDs),
+    then /trackfile and /track for each album, converting container paths to
+    host paths. Returns {host_path_str: metadata_dict}.
+    """
+    albums = cached_api_get("/album", api_key, force=force)
     if not isinstance(albums, list):
         raise SystemExit("[error] unexpected /album response")
-    if artist_id:
-        albums = [a for a in albums if a.get("artistId") == artist_id]
-    if album_id:
-        albums = [a for a in albums if a.get("id") == album_id]
+    if album_ids:
+        albums = [a for a in albums if a.get("id") in album_ids]
+    if artist_ids:
+        albums = [a for a in albums if a.get("artistId") in artist_ids]
     albums = [a for a in albums if (a.get("statistics") or {}).get("trackFileCount", 0) > 0]
-    album_by_id = {a["id"]: a for a in albums}
     if not albums:
         return {}
 
@@ -165,10 +170,12 @@ def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) 
     def work(album: dict) -> None:
         aid = album["id"]
         try:
-            trackfiles = cached_api_get(f"/trackfile?albumId={aid}", api_key, force=args.refresh_lidarr_index)
-            tracks = cached_api_get(f"/track?albumId={aid}", api_key, force=args.refresh_lidarr_index)
+            trackfiles = api_get_safe(f"/trackfile?albumId={aid}", api_key)
+            tracks = api_get_safe(f"/track?albumId={aid}", api_key)
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] album {aid} metadata fetch failed: {exc}")
+            return
+        if not isinstance(trackfiles, list) or not isinstance(tracks, list):
             return
         track_by_file = {t.get("trackFileId"): t for t in tracks if t.get("trackFileId")}
         artist = (album.get("artist") or {}).get("artistName") or "Unknown Artist"
@@ -186,8 +193,6 @@ def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) 
                 "album": album.get("title") or "Unknown Album",
                 "title": track.get("title") or Path(tf.get("path", "")).stem,
                 "track_number": str(track.get("trackNumber") or ""),
-                "disc_number": str(track.get("discNumber") or ""),
-                "total_discs": str(track.get("discCount") or ""),
                 "year": year,
                 "cover_url": cover,
                 "source": "Lidarr",
@@ -550,41 +555,12 @@ def main() -> None:
             path_map = {}
         else:
             print("Fetching Lidarr album index...")
-            all_albums = cached_api_get("/album", api_key, force=args.refresh_lidarr_index)
-            albums = [a for a in all_albums if a.get("id") in args.album_id] if args.album_id else all_albums
-            if args.artist_id:
-                albums = [a for a in albums if a.get("artistId") in args.artist_id]
-            print(f"Scope: {len(albums)} album(s)")
-            path_map = {}
-            for album in albums:
-                if (album.get("statistics") or {}).get("trackFileCount", 0) <= 0:
-                    continue
-                aid = album["id"]
-                trackfiles = api_get(f"/trackfile?albumId={aid}", api_key)
-                tracks = api_get(f"/track?albumId={aid}", api_key)
-                track_by_file = {t.get("trackFileId"): t for t in tracks if t.get("trackFileId")}
-                artist = (album.get("artist") or {}).get("artistName") or "Unknown Artist"
-                release = album.get("releaseDate") or ""
-                cover = next(
-                    (i.get("remoteUrl") or i.get("url") for i in (album.get("images") or [])
-                     if i.get("coverType") == "cover"),
-                    None,
-                )
-                for tf in trackfiles:
-                    hp = host_path(tf.get("path", ""))
-                    if hp is None:
-                        continue
-                    track = track_by_file.get(tf.get("id"), {})
-                    path_map[str(hp)] = {
-                        "artist": artist,
-                        "album": album.get("title") or "Unknown Album",
-                        "title": track.get("title") or Path(tf.get("path", "")).stem,
-                        "track_number": str(track.get("trackNumber") or ""),
-                        "year": release[:4] if release else "",
-                        "cover_url": cover,
-                        "source": "Lidarr",
-                        "album_id": aid,
-                    }
+            path_map = build_lidarr_map(
+                api_key,
+                artist_ids=list(args.artist_id),
+                album_ids=list(args.album_id),
+                force=args.refresh_lidarr_index,
+            )
             print(f"Lidarr track map: {len(path_map)} file(s)")
 
     scoped_paths = set(path_map) if args.album_id or args.artist_id else None
