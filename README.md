@@ -131,7 +131,7 @@ Language folders were removed. The pipeline writes Artist/Album paths and then c
 | MP3 | `.mp3` | Direct | Full | Primary target format. No FFmpeg needed. |
 | FLAC | `.flac` | Via FFmpeg | Vorbis tags | Requires FFmpeg on PATH or in `<MUSIC_ROOT>/ffmpeg/`. |
 | AAC/M4A | `.m4a`, `.aac` | Via FFmpeg | MP4 tags | Requires FFmpeg. |
-| WAV | `.wav` | Via FFmpeg | Minimal | Lossless but no native tag support. |
+| WAV | `.wav` | Via FFmpeg | ID3v2 (embedded in RIFF) | Lossless. Tags and cover art are written as ID3v2 frames, which some players ignore. |
 | OGG Vorbis | `.ogg` | Via FFmpeg | Vorbis tags | Requires FFmpeg. |
 | WMA | `.wma` | Via FFmpeg | ASF tags | Legacy format. Requires FFmpeg. |
 | Opus | `.opus` | Via FFmpeg | Vorbis tags | Requires FFmpeg. |
@@ -238,7 +238,7 @@ The repo ships with a `.gitignore` that excludes `.env`, `.venv/`, `.data/`, `So
 | `SORTED_ROOT` | No | `<MUSIC_ROOT>/Sorted` | Where the organised library lives |
 | `DATA_DIR` | No | `<MUSIC_ROOT>/.data` | Regenerable caches: catalogs, reports, logs (deletable between runs) |
 | `STATE_DIR` | No | `<MUSIC_ROOT>/.state` | Durable state: origin maps, backups and stage ledger (PRESERVED on re-runs) |
-| `DUPLICATES_STAGING` | No | `<MUSIC_ROOT>/sonic-phoenix/Duplicates_Staging` | Where bit-for-bit duplicates are staged |
+| `DUPLICATES_STAGING` | No | `<repo>/Duplicates_Staging` | Where bit-for-bit duplicates are staged |
 | `UNIDENTIFIED_DIR` | No | `<SORTED_ROOT>/Unidentified` | Where tracks that can't be classified land |
 | `FFMPEG_BIN` | No | `<MUSIC_ROOT>/ffmpeg/bin` | Path to FFmpeg binary (only for non-MP3 formats) |
 | `SHAZAM_CONCURRENCY` | No | `20` | Parallel Shazam lookups. Lower if rate-limited. |

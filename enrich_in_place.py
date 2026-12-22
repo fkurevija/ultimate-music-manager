@@ -27,8 +27,9 @@ from pathlib import Path
 from mutagen import File as MutagenFile
 from mutagen.easyid3 import EasyID3
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3
+from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPOS, TRCK
 from mutagen.mp4 import MP4, MP4Cover
+from mutagen.wave import WAVE
 
 import config
 import pipeline_utils
@@ -51,6 +52,24 @@ def close_enough(a: str, b: str, threshold: float = 0.78) -> bool:
     if na == nb or na in nb or nb in na:
         return True
     return difflib.SequenceMatcher(None, na, nb).ratio() >= threshold
+
+
+_NUMERIC_TAG_KEYS = ("tracknumber", "discnumber")
+
+
+def normalize_tag_value(key: str, value) -> str:
+    """Canonical form of a tag value for comparison.
+
+    Track and disc numbers compare by integer value, so ``"04"`` and ``"4"``
+    are equal and a ``"4/12"`` total suffix is ignored. Anything else is
+    compared as stripped text. ``None`` normalises to ``""``.
+    """
+    text = str(value if value is not None else "").strip()
+    if key in _NUMERIC_TAG_KEYS:
+        head = text.split("/", 1)[0].strip()
+        if head.isdigit():
+            return str(int(head))
+    return text
 
 
 def get_api_key() -> str | None:
@@ -270,8 +289,51 @@ def acoustid_lookup(path: Path) -> dict | None:
         return None
 
 
+# ID3v2 frame ids used for WAV files (mutagen exposes no easy-tag mapping for WAVE).
+_WAV_FRAME_KEYS = {
+    "TPE1": "artist",
+    "TIT2": "title",
+    "TALB": "album",
+    "TDRC": "date",
+    "TRCK": "tracknumber",
+    "TPOS": "discnumber",
+}
+
+
+def _open_wav(path: Path) -> WAVE:
+    """Open a WAV for tag writes, creating an empty ID3 chunk if it has none."""
+    audio = WAVE(str(path))
+    if audio.tags is None:
+        audio.add_tags()
+    return audio
+
+
+def _read_wav_tags(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    audio = WAVE(str(path))
+    if audio.tags is None:
+        return out
+    for frame_id, key in _WAV_FRAME_KEYS.items():
+        frame = audio.tags.get(frame_id)
+        if frame is None or not frame.text:
+            continue
+        text = str(frame.text[0])
+        if key == "discnumber" and "/" in text:
+            disc, total = text.split("/", 1)
+            out["discnumber"] = disc
+            out["totaldiscs"] = total
+        else:
+            out[key] = text
+    return out
+
+
 def read_tags(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
+    if path.suffix.lower() == ".wav":
+        try:
+            return _read_wav_tags(path)
+        except Exception:  # noqa: BLE001
+            return out
     try:
         audio = MutagenFile(str(path), easy=True)
         raw = audio.tags if audio is not None else None
@@ -388,12 +450,31 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["WM/SetID"] = total_discs
         audio.save()
 
+    elif suffix == ".wav":
+        audio = _open_wav(path)
+        tags = audio.tags
+        tags.setall("TPE1", [TPE1(encoding=3, text=[artist])])
+        tags.setall("TIT2", [TIT2(encoding=3, text=[title])])
+        tags.setall("TALB", [TALB(encoding=3, text=[album])])
+        if year:
+            tags.setall("TDRC", [TDRC(encoding=3, text=[year])])
+        if track:
+            tags.setall("TRCK", [TRCK(encoding=3, text=[track])])
+        if disc:
+            pos = f"{disc}/{total_discs}" if total_discs else disc
+            tags.setall("TPOS", [TPOS(encoding=3, text=[pos])])
+        audio.save()
+
+
 def has_embedded_art(path: Path) -> bool:
     """Return True when the file already has embedded cover art."""
     suffix = path.suffix.lower()
     try:
         if suffix == ".mp3":
             return bool(ID3(str(path)).getall("APIC"))
+        if suffix == ".wav":
+            tags = WAVE(str(path)).tags
+            return bool(tags and tags.getall("APIC"))
         if suffix == ".flac":
             return bool(FLAC(str(path)).pictures)
         if suffix in (".m4a", ".mp4"):
@@ -425,6 +506,11 @@ def embed_art(path: Path, data: bytes) -> None:
         audio = MP4(str(path))
         audio["covr"] = [MP4Cover(data, imageformat=MP4Cover.FORMAT_JPEG)]
         audio.save()
+    elif suffix == ".wav":
+        audio = _open_wav(path)
+        audio.tags.delall("APIC")
+        audio.tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=data))
+        audio.save()
 
 
 def _fetch_cover_once(meta: dict) -> bytes | None:
@@ -446,8 +532,7 @@ def _fetch_cover_once(meta: dict) -> bytes | None:
             data = resp.read()
         if len(data) < 1024:
             return None
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_bytes(data)
+        pipeline_utils.atomic_write_bytes(cache, data)
         return data
     except Exception as exc:  # noqa: BLE001
         print(f"[warn] cover fetch failed: {exc}")
@@ -649,7 +734,10 @@ def main() -> None:
                 if key in desired and value:
                     desired[key] = value
 
-        tag_diff = {k: v for k, v in desired.items() if v and current.get(k) != v}
+        tag_diff = {
+            k: v for k, v in desired.items()
+            if v and normalize_tag_value(k, current.get(k)) != normalize_tag_value(k, v)
+        }
         # Non-numeric track numbers (e.g. "A1", "B2") cannot be written as an
         # integer MP4 trkn value. If an already non-numeric track label exists
         # in the file, leave this field untouched instead of failing.
@@ -678,6 +766,7 @@ def main() -> None:
             "art_needed": needs_art,
             "lyrics_needed": needs_lyrics,
         }
+        applied = False  # set True in the apply path only when something was written
 
         if not apply:
             if tag_diff:
@@ -744,23 +833,29 @@ def main() -> None:
                     tag_write_attempted = True
                     write_text_tags(path, write_meta)
                     verified = read_tags(path)
-                    if any(verified.get(k) != v for k, v in tag_diff.items() if v):
+                    if any(
+                        normalize_tag_value(k, verified.get(k)) != normalize_tag_value(k, v)
+                        for k, v in tag_diff.items() if v
+                    ):
                         raise RuntimeError("tag verification failed after write")
                     report["verified"] += 1
                     report["tagged"] += 1
+                    applied = True
                 if needs_art and allow_art:
                     cover = fetch_cover(meta)
                     if cover:
                         embed_art(path, cover)
                         report["art_embedded"] += 1
+                        applied = True
                 elif needs_art:
                     report["art_skipped"] += 1
                 if needs_lyrics and allow_lyrics:
                     lyr_path = path.with_suffix(".txt")
                     lyrics = fetch_lyrics(desired["artist"], desired["title"])
                     if lyrics:
-                        lyr_path.write_text(lyrics, encoding="utf-8")
+                        pipeline_utils.atomic_write_text(lyr_path, lyrics)
                         report["lyrics_written"] += 1
+                        applied = True
                 state[key] = {
                     "status": "completed",
                     "fingerprint": file_fingerprint(path),
@@ -786,7 +881,7 @@ def main() -> None:
                     "in_place_file", path=str(path), status="failed", error=str(exc)
                 )
                 print(f"[FAIL] {path.name}: {exc}")
-        if tag_diff or needs_art or needs_lyrics:
+        if applied:
             report["changes"].append(entry)
         if idx % 100 == 0:
             print(f"progress: {idx}/{len(audio_files)}")
