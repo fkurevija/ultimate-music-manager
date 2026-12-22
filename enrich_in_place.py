@@ -147,7 +147,8 @@ def host_path(lidarr_path: str) -> Path | None:
     return None
 
 
-def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) -> dict[str, dict]:
+def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None,
+                     refresh: bool = False) -> dict[str, dict]:
     albums = api_get("/album", api_key)
     if not isinstance(albums, list):
         raise SystemExit("[error] unexpected /album response")
@@ -165,8 +166,8 @@ def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) 
     def work(album: dict) -> None:
         aid = album["id"]
         try:
-            trackfiles = cached_api_get(f"/trackfile?albumId={aid}", api_key, force=args.refresh_lidarr_index)
-            tracks = cached_api_get(f"/track?albumId={aid}", api_key, force=args.refresh_lidarr_index)
+            trackfiles = cached_api_get(f"/trackfile?albumId={aid}", api_key, force=refresh)
+            tracks = cached_api_get(f"/track?albumId={aid}", api_key, force=refresh)
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] album {aid} metadata fetch failed: {exc}")
             return
